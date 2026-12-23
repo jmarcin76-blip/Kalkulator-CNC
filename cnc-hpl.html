@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Frezowanie HPL 1–14 mm</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:system-ui,sans-serif;background:#eef1ef;color:#17231f;margin:0 auto;padding:16px;max-width:480px}
+h1{font-size:1.4rem;margin:0 0 12px}
+section,details{background:#fff;border:1px solid #cdd6d2;border-radius:10px;padding:14px;margin-bottom:12px}
+summary{font-weight:700;cursor:pointer}
+label{display:block;font-size:.85rem;font-weight:600;margin:10px 0}
+input,select,textarea{width:100%;padding:10px;margin-top:4px;border:1px solid #aab7b2;border-radius:6px;font-size:1rem;background:#fff;color:inherit}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.big input{font-size:1.8rem;font-weight:800;border:2px solid #0f6b57;color:#0f6b57}
+button{width:100%;padding:11px;margin-top:8px;border:0;border-radius:6px;background:#0f6b57;color:#fff;font-weight:700;cursor:pointer}
+button.second{background:#dde5e2;color:#17231f}
+.note{font-size:.85rem;color:#52625c;margin:8px 0}
+.warn{background:#fef3c7;color:#7c3d0a;border-radius:6px;padding:10px;font-weight:600;margin:8px 0}
+.warn:empty{display:none}
+</style>
+</head>
+<body>
+<h1>Frezowanie HPL 1–14 mm</h1>
+
+<section>
+  <div class="row">
+    <label>Grubość płyty [mm]<input type="number" id="thick" value="10" min="1" max="14" step="0.5"></label>
+    <label>Operacja<select id="op">
+      <option>Formatowanie</option><option>Rowek</option><option>Wykończenie</option><option>Wiercenie</option>
+    </select></label>
+  </div>
+  <label>Frez<select id="tool"></select></label>
+</section>
+
+<section>
+  <div class="row big">
+    <label>Obroty [obr./min]<input type="number" id="rpm" step="500"></label>
+    <label>Posuw [m/min]<input type="number" id="feed" step="0.1"></label>
+  </div>
+  <p class="note" id="info" aria-live="polite"></p>
+  <div class="warn" id="warn"></div>
+  <p class="note" id="hold"></p>
+  <button id="proven">Sprawdziło się</button>
+  <p class="note">To sugestia. Zweryfikuj ją z danymi narzędzia i próbnym cięciem. Po udanym cięciu popraw liczby na te z maszyny i zapisz.</p>
+</section>
+
+<details id="base">
+  <summary>Baza frezów</summary>
+  <p class="note">Jeden wpis to frez w jednej operacji. Zapisujesz dla operacji wybranej wyżej. Ta sama nazwa nadpisuje wpis.</p>
+  <label>Nazwa<input id="name" placeholder="np. DP 16 Z2"></label>
+  <div class="row">
+    <label>Średnica [mm]<input type="number" id="d" step="0.1"></label>
+    <label>Ostrza Z<input type="number" id="z" step="1"></label>
+    <label>Długość ostrza [mm]<input type="number" id="len" step="0.5"></label>
+    <label>Obroty z katalogu<input type="number" id="n" step="500"></label>
+    <label>fz min [mm]<input type="number" id="min" step="0.01"></label>
+    <label>fz max [mm]<input type="number" id="max" step="0.01"></label>
+  </div>
+  <button id="add">Zapisz frez</button>
+  <button id="del" class="second">Usuń wybrany frez</button>
+</details>
+
+<details>
+  <summary>Limity maszyny i kopia danych</summary>
+  <div class="row">
+    <label>Maks. obroty<input type="number" id="mrpm" step="500"></label>
+    <label>Maks. posuw [m/min]<input type="number" id="mfeed"></label>
+  </div>
+  <label>Kopia danych<textarea id="data" rows="3"></textarea></label>
+  <button id="exp" class="second">Pokaż kopię do skopiowania</button>
+  <button id="imp" class="second">Wczytaj wklejoną kopię (zastąpi dane)</button>
+</details>
+
+<script>
+const $ = id => document.getElementById(id);
+const num = id => Number($(id).value);
+const fields = ["name","d","z","len","n","min","max"];
+let db = {tools:[], proven:{}, mrpm:"", mfeed:""};
+try { db = Object.assign(db, JSON.parse(localStorage.getItem("hpl-cnc"))); } catch {}
+
+function store() {
+  try { localStorage.setItem("hpl-cnc", JSON.stringify(db)); }
+  catch { $("warn").textContent = "Ta przeglądarka nie zapisuje danych. Zrób kopię."; }
+}
+const tool = () => db.tools.find(t => t.op === $("op").value && t.name === $("tool").value);
+const key = t => [t.op, t.name, num("thick")].join("|");
+
+function listTools(selected) {
+  const names = db.tools.filter(t => t.op === $("op").value).map(t => t.name);
+  $("tool").replaceChildren(...(names.length ? names.map(n => new Option(n)) : [new Option("brak, dodaj w bazie", "")]));
+  if (names.includes(selected)) $("tool").value = selected;
+  if (!names.length) $("base").open = true;
+  fill();
+  show();
+}
+
+function fill() {
+  const t = tool();
+  fields.forEach(f => $(f).value = t ? t[f] : "");
+}
+
+function show() {
+  const t = tool(), h = num("thick"), okH = h >= 1 && h <= 14;
+  $("hold").textContent = !okH ? "" :
+    h <= 3 ? "Cienka płyta: użyj podkładu i dobrze ją dociśnij, żeby nie drgała." :
+    h <= 8 ? "Pilnuj małych elementów, mogą ruszyć pod koniec cięcia." :
+    "Gruba płyta: sprawdź obciążenie frezu i rozważ kilka przejść.";
+  $("proven").disabled = !t || !okH;
+  $("rpm").value = $("feed").value = $("info").textContent = "";
+  $("warn").textContent = okH ? "" : "Podaj grubość od 1 do 14 mm.";
+  if (!t || !okH) return;
+
+  const fz = (+t.min + +t.max) / 2;
+  let n = +t.n;
+  if (db.mrpm) n = Math.min(n, +db.mrpm);
+  if (db.mfeed) n = Math.min(n, +db.mfeed * 1000 / (t.z * fz));
+  n = Math.floor(n);
+  const saved = db.proven[key(t)];
+  $("rpm").value = saved ? saved.rpm : n;
+  $("feed").value = saved ? saved.feed : (n * t.z * fz / 1000).toFixed(2);
+  details(saved);
+}
+
+function details(saved) {
+  const t = tool();
+  if (!t) return;
+  const rpm = num("rpm"), feed = num("feed"), warnings = [];
+  if (!(rpm > 0 && feed > 0)) { $("info").textContent = ""; $("proven").disabled = true; return; }
+  $("proven").disabled = !(num("thick") >= 1 && num("thick") <= 14);
+  const fz = feed * 1000 / (rpm * t.z);
+  $("info").textContent = `${saved ? "Twoje sprawdzone ustawienia. " : ""}fz ${fz.toFixed(3)} mm, Vc ${Math.round(Math.PI * t.d * rpm / 1000)} m/min`;
+  if (+t.len < num("thick") + 1) warnings.push("Ostrze za krótkie: potrzeba co najmniej grubość + 1 mm.");
+  if (fz < t.min - 0.001 || fz > +t.max + 0.001) warnings.push(`fz poza zakresem ${t.min}–${t.max} mm.`);
+  if (db.mrpm && rpm > +db.mrpm) warnings.push("Obroty powyżej limitu maszyny.");
+  if (db.mfeed && feed > +db.mfeed) warnings.push("Posuw powyżej limitu maszyny.");
+  $("warn").textContent = warnings.join(" ");
+}
+
+$("op").onchange = () => listTools();
+$("tool").onchange = () => { fill(); show(); };
+$("thick").oninput = show;
+$("rpm").oninput = $("feed").oninput = () => details();
+$("proven").onclick = () => {
+  db.proven[key(tool())] = {rpm: num("rpm"), feed: num("feed")};
+  store();
+  details(true);
+};
+$("add").onclick = () => {
+  const t = Object.fromEntries(fields.map(f => [f, $(f).value.trim()]));
+  t.op = $("op").value;
+  if (!t.name || !fields.slice(1).every(f => +t[f] > 0) || +t.min > +t.max || !Number.isInteger(+t.z))
+    return alert("Uzupełnij wszystkie pola liczbami większymi od 0. fz min nie może przekraczać fz max.");
+  db.tools = db.tools.filter(x => !(x.op === t.op && x.name === t.name)).concat(t);
+  Object.keys(db.proven).filter(k => k.startsWith(`${t.op}|${t.name}|`)).forEach(k => delete db.proven[k]);
+  store();
+  listTools(t.name);
+};
+$("del").onclick = () => {
+  const t = tool();
+  if (!t || !confirm(`Usunąć ${t.name}?`)) return;
+  db.tools = db.tools.filter(x => x !== t);
+  Object.keys(db.proven).filter(k => k.startsWith(`${t.op}|${t.name}|`)).forEach(k => delete db.proven[k]);
+  store();
+  listTools();
+};
+["mrpm","mfeed"].forEach(id => {
+  $(id).value = db[id];
+  $(id).oninput = () => { db[id] = $(id).value; store(); show(); };
+});
+$("exp").onclick = () => { $("data").value = JSON.stringify(db); $("data").select(); };
+$("imp").onclick = () => {
+  try {
+    const x = JSON.parse($("data").value);
+    if (!Array.isArray(x.tools) || !x.proven) throw 0;
+    db = x;
+    store();
+    $("mrpm").value = db.mrpm;
+    $("mfeed").value = db.mfeed;
+    listTools();
+  } catch { alert("To nie jest poprawna kopia."); }
+};
+listTools();
+</script>
+</body>
+</html>
